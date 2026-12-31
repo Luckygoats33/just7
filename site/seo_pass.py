@@ -372,7 +372,6 @@ def head_fixes(s, fpath):
     # body-level duplicate Google font link (already removed in fonts()); keep head tidy
     return s
 
-FORMSUBMIT_TO = "just7sheets@gmail.com"
 KLAVIYO_COMPANY = "TGx3kB"
 KLAVIYO_LIST = "URe8a8"
 KLAVIYO_REV = "2024-10-15"
@@ -385,28 +384,25 @@ HONEY_HTML = (
     '<input type="text" name="_honey" tabindex="-1" autocomplete="off"></label></div>'
 )
 
-# FormSubmit AJAX is the inbox log (emails just7sheets@gmail.com). Klaviyo stays as a
-# best-effort write to the existing Just 7 Waitlist (list URe8a8). Success if either works.
+# Signups and creator applications go to the Just 7 Waitlist in Klaviyo (list URe8a8). Every
+# answer is saved on the profile as a property. Nothing emails the inbox. FormSubmit is gone.
 LEAD_JS = (
-    '<script id="j7-lead">(function(){var E="' + FORMSUBMIT_TO + '",C="' + KLAVIYO_COMPANY + '",L="' + KLAVIYO_LIST + '",pend=new WeakMap();'
-    'function fields(email,form){var data={_subject:(form&&form.matches&&form.matches("[data-creators]"))?"Just 7 creator application":"Just 7 waitlist signup",'
-    '_template:"table",_captcha:"false",_replyto:String(email||"").trim(),email:String(email||"").trim(),page:(location&&location.href)||""};'
+    '<script id="j7-lead">(function(){var C="' + KLAVIYO_COMPANY + '",L="' + KLAVIYO_LIST + '",pend=new WeakMap();'
+    'function fields(email,form){var data={form:(form&&form.matches&&form.matches("[data-creators]"))?"Just 7 creator application":"Just 7 waitlist signup",'
+    'email:String(email||"").trim(),page:(location&&location.href)||""};'
     'if(form){Array.prototype.forEach.call(form.elements||[],function(el){var n=el&&el.name;if(!n||el.disabled||n.charAt(0)==="_")return;'
     'if((el.type==="checkbox"||el.type==="radio")&&!el.checked)return;var v=String(el.value||"").trim();if(!v)return;'
     'if(data[n]&&data[n]!==v)data[n]=String(data[n]).split(", ").filter(Boolean).concat([v]).filter(function(x,i,a){return a.indexOf(x)===i}).join(", ");'
     'else data[n]=v})}return data}'
-    'function formsubmit(data){return fetch("https://formsubmit.co/ajax/"+E,{method:"POST",headers:{"Content-Type":"application/json","Accept":"application/json"},'
-    'body:JSON.stringify(data),keepalive:true}).then(function(r){return r.json().then(function(j){if(j&&(j.success===true||j.success==="true"))return j;throw j||r},'
-    'function(){if(!r.ok)throw r;return r})})}'
-    'function klaviyo(email){var body=JSON.stringify({data:{type:"subscription",attributes:{custom_source:"Just 7 site "+((location&&location.pathname)||"/"),'
-    'profile:{data:{type:"profile",attributes:{email:String(email||"").trim()}}}},relationships:{list:{data:{type:"list",id:L}}}}});'
+    'function klaviyo(data){var props=Object.assign({},data);delete props.email;var body=JSON.stringify({data:{type:"subscription",attributes:{custom_source:"Just 7 site "+((location&&location.pathname)||"/"),'
+    'profile:{data:{type:"profile",attributes:{email:data.email,properties:props}}}},relationships:{list:{data:{type:"list",id:L}}}}});'
     'return fetch("https://a.klaviyo.com/client/subscriptions/?company_id="+C,{method:"POST",headers:{"Content-Type":"application/vnd.api+json","revision":"' + KLAVIYO_REV + '"},'
     'body:body,keepalive:true}).then(function(r){if(!r.ok)throw r;return r})}'
     'window.j7OnLead=function(email,form){if(form&&pend.has(form))return pend.get(form);'
     'var honey=form&&form.querySelector(\'[name="_honey"]\');'
     'if(honey&&String(honey.value||"").trim()){var ok=Promise.resolve({ok:1});if(form)pend.set(form,ok);return ok}'
     'var data=fields(email,form);'
-    'var p=Promise.allSettled([formsubmit(data),klaviyo(data.email)]).then(function(rs){if(rs.some(function(r){return r.status==="fulfilled"}))return rs;throw rs});'
+    'var p=klaviyo(data);'
     'if(form){pend.set(form,p);var clr=function(){pend.delete(form)};p.then(clr,clr)}return p}})();</script>'
 )
 
@@ -500,7 +496,7 @@ def add_consent(s):
     return re.sub(r'<form\b[^>]*data-waitlist[\s\S]*?</form>', one, s)
 
 def add_form_wiring(s):
-    """Name the email field, add FormSubmit hidden fields and a honeypot, once per waitlist form."""
+    """Name the email field, add a honeypot, once per waitlist form."""
     def one(m):
         form = m.group(0)
         form = re.sub(
@@ -510,27 +506,15 @@ def add_form_wiring(s):
             count=1,
             flags=re.I,
         )
-        if 'action="https://formsubmit.co/' not in form:
-            form = re.sub(
-                r'<form\b',
-                f'<form method="POST" action="https://formsubmit.co/{FORMSUBMIT_TO}"',
-                form,
-                count=1,
-            )
+        if 'method="POST"' not in form[:200]:
+            form = re.sub(r'<form\b', '<form method="POST"', form, count=1)
         if 'name="_honey"' in form:
             return form
-        subject = "Just 7 creator application" if "data-creators" in form[:400] else "Just 7 waitlist signup"
-        fields = (
-            f'<input type="hidden" name="_subject" value="{subject}">'
-            '<input type="hidden" name="_template" value="table">'
-            '<input type="hidden" name="_captcha" value="false">'
-            + HONEY_HTML
-        )
-        return re.sub(r'(<form\b[^>]*>)', r'\1' + fields, form, count=1)
+        return re.sub(r'(<form\b[^>]*>)', r'\1' + HONEY_HTML, form, count=1)
     return re.sub(r'<form\b[^>]*data-waitlist[\s\S]*?</form>', one, s)
 
 def lead(s):
-    """Waitlist / pre-order forms: FormSubmit AJAX to just7sheets@gmail.com, plus existing Klaviyo list."""
+    """Waitlist / pre-order forms: sent to the Klaviyo waitlist."""
     s = re.sub(r'<script id="j7-lead">.*?</script>\n?', '', s, flags=re.S)
     s = s.replace("</head>", LEAD_JS + "\n</head>", 1)
     if OLD_WL_HANDLER in s:
